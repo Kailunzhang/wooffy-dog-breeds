@@ -1,0 +1,20 @@
+name: Editorial model preflight
+on:
+  push:
+    branches: [codex/openai-workflows]
+  workflow_dispatch:
+permissions: {}
+jobs:
+  configuration:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check repository configuration without sending model requests
+        env:
+          CONFIGURED: ${{ secrets.OPENAI_API_KEY != '' }}
+        run: |
+          if [[ "$CONFIGURED" != true ]]; then
+            echo "::error::OPENAI_API_KEY is not configured"
+            exit 1
+          fi
+          echo "Key present. No inference request made."
+
