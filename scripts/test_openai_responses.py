@@ -61,3 +61,33 @@ def test_no_fabricated_audits():
     with pytest.raises(RuntimeError, match="OPENAI_API_KEY"):
         client.request("", "model", "", "test", 100)
 
+
+def test_seo_keeps_subject_and_rejects_drift(monkeypatch):
+    import seo_autofix
+    monkeypatch.setenv("OPENAI_API_KEY", "dummy")
+    title = "Goldendoodle grooming tips for a healthy coat"
+    desc = "Keep your dog's coat comfortable with a simple grooming routine. Learn what to check at home and when to ask a groomer for help."
+    for new_title in (title, title.replace("Goldendoodle", "Retriever")):
+        reply = json.dumps({"title": new_title, "meta_description": desc})
+        with patch.object(client, "request", return_value={"status": "completed", "output": [message(reply)]}):
+            result = seo_autofix._rewrite("coat", "Goldendoodle grooming", "", "tips")
+            assert result == ((title, desc) if title == new_title else None)
+
+
+def test_fit_answers_use_supplied_text():
+    import geo_fit_answers as fit
+    with patch.object(client, "request", return_value={
+            "status": "completed", "output": [message('{"a":"example"}')]}) as post:
+        assert fit.parse_json(fit.call_model("dummy", "model", "source")) == {"a": "example"}
+        assert post.call_args.args[3] == "source"
+
+
+def test_workflows():
+    import yaml
+    folder = Path(__file__).resolve().parents[1] / ".github" / "workflows"
+    for name in ["geo-fit-answers", "geo-citation-audit", "seo-autofix", "reddit-trend-daily"]:
+        source = (folder / (name + ".yml")).read_text(encoding="utf-8")
+        assert yaml.safe_load(source)["jobs"]
+        assert "secrets.OPENAI_API_KEY" in source
+        assert "ANTHROPIC" not in source
+

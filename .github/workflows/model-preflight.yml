@@ -3,9 +3,32 @@ on:
   push:
     branches: [codex/openai-workflows]
   workflow_dispatch:
-permissions: {}
+permissions:
+  contents: read
 jobs:
+  offline:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            /scripts/
+            /.github/workflows/
+            /breed_traits.json
+            geo/query_panel.json
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install pytest requests pyyaml
+      - name: Test adapters, validate workflow files and preview the panel
+        run: |
+          python -m pytest -q scripts/reddit_trends/tests scripts/test_openai_responses.py
+          python scripts/geo_citation_audit.py --dry-run --limit 1
   configuration:
+    if: github.event_name == 'workflow_dispatch'
+    permissions: {}
     runs-on: ubuntu-latest
     steps:
       - name: Check repository configuration without sending model requests
