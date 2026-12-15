@@ -124,13 +124,13 @@ def test_parse_args_defaults():
 
 def test_write_article_retries_truncated_reply_and_reports_usage(monkeypatch):
     article = dict(good_article(), related=[])
-    replies = iter([writer.ClaudeReply('{"name": "cut off mid', "max_tokens", 12000),
-                    writer.ClaudeReply(json.dumps(article), "end_turn", 9000)])
-    monkeypatch.setattr(writer, "call_claude", lambda *a, **k: next(replies))
+    replies = iter([writer.ModelReply('{"name": "cut off mid', "max_tokens", 12000),
+                    writer.ModelReply(json.dumps(article), "end_turn", 9000)])
+    monkeypatch.setattr(writer, "call_model", lambda *a, **k: next(replies))
     topic = run.manual_topic("Puppy blues guide", "life", False)
     args = run.parse_args(["--topic", "Puppy blues guide"])
 
-    result, problems, review, usage = run.write_article(args, {"ANTHROPIC_API_KEY": "k"}, topic, [])
+    result, problems, review, usage = run.write_article(args, {"OPENAI_API_KEY": "k"}, topic, [])
 
     assert result["name"] == article["name"]
     assert problems == [] and review["verdict"] == "pass"
@@ -139,14 +139,14 @@ def test_write_article_retries_truncated_reply_and_reports_usage(monkeypatch):
 
 def test_write_article_requires_a_review_verdict_and_normalises_it(monkeypatch):
     article = dict(good_article(), related=[])
-    replies = iter([writer.ClaudeReply(json.dumps(article), "end_turn", 9000),
-                    writer.ClaudeReply('{"issues": ["no verdict key"]}', "end_turn", 20),
-                    writer.ClaudeReply('{"verdict": " Block ", "issues": ["unsafe"]}', "end_turn", 20)])
-    monkeypatch.setattr(writer, "call_claude", lambda *a, **k: next(replies))
+    replies = iter([writer.ModelReply(json.dumps(article), "end_turn", 9000),
+                    writer.ModelReply('{"issues": ["no verdict key"]}', "end_turn", 20),
+                    writer.ModelReply('{"verdict": " Block ", "issues": ["unsafe"]}', "end_turn", 20)])
+    monkeypatch.setattr(writer, "call_model", lambda *a, **k: next(replies))
     topic = run.manual_topic("Puppy blues guide", "life", True)
     args = run.parse_args(["--topic", "Puppy blues guide", "--ymyl"])
 
-    _, _, review, usage = run.write_article(args, {"ANTHROPIC_API_KEY": "k"}, topic, [])
+    _, _, review, usage = run.write_article(args, {"OPENAI_API_KEY": "k"}, topic, [])
 
     assert review == {"verdict": "block", "issues": ["unsafe"]}
     assert usage.count("审核") == 2  # the verdict-less reply was retried, not treated as a pass

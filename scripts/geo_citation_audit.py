@@ -6,14 +6,7 @@ records which sources the answer cites, so we can track the share of
 questions where thewooffy.com is cited, month over month, and which
 competitor domains win the rest.
 
-Engines are pluggable; only `claude` is implemented today (Claude with the
-Anthropic web search tool, using the ANTHROPIC_API_KEY the repo already
-has). The run format is engine-neutral so a ChatGPT or Perplexity engine
-can be added later and compared on the same panel.
-
-Cost: one Claude request per question, web search capped at MAX_USES.
-At $10 per 1,000 searches plus tokens, the 60-question panel is a few
-dollars per run.
+OpenAI web search results use a separate engine identifier for historical comparisons.
 
 Outputs (all under geo/citations/):
   <date>-<engine>.json   full per-question results (resume-safe: re-running
@@ -27,7 +20,7 @@ Usage:
     python3 scripts/geo_citation_audit.py                    # full panel
     python3 scripts/geo_citation_audit.py --group costs      # one group only
     python3 scripts/geo_citation_audit.py --from-run geo/citations/2026-10-08-claude.json  # re-render
-Env: ANTHROPIC_API_KEY (or .env at the repo root).
+Env: OPENAI_API_KEY (or .env at the repo root).
 """
 from __future__ import annotations
 
@@ -51,11 +44,8 @@ LATEST_PATH = OUT_DIR / "latest.md"
 HISTORY_PATH = OUT_DIR / "history.jsonl"
 
 SITE_DOMAIN = "thewooffy.com"
-API_URL = "https://api.anthropic.com/v1/messages"
-API_VERSION = "2023-06-01"
-DEFAULT_MODEL = "claude-opus-5-5"
-MAX_USES = 3                 # web searches per question
-MAX_PAUSE_RESUMES = 3        # pause_turn continuations per question
+DEFAULT_MODEL = "gpt-4.1-mini"
+MAX_USES = 3
 MAX_TOKENS = 2048
 SYSTEM_PROMPT = (
     "You are a general-purpose assistant answering a dog owner's question. "
@@ -79,9 +69,9 @@ def load_env() -> dict[str, str]:
 
 
 def api_key() -> str:
-    key = os.environ.get("ANTHROPIC_API_KEY", "").strip() or load_env().get("ANTHROPIC_API_KEY", "")
+    key = os.environ.get("OPENAI_API_KEY", "").strip() or load_env().get("OPENAI_API_KEY", "")
     if not key:
-        sys.exit("ANTHROPIC_API_KEY not set (env or .env)")
+        sys.exit("OPENAI_API_KEY not set (env or .env)")
     return key
 
 
@@ -95,98 +85,33 @@ def is_site(url: str) -> bool:
     return d == SITE_DOMAIN or d.endswith("." + SITE_DOMAIN)
 
 
-# ---------------------------------------------------------------- engine: claude
-def _post(key: str, body: dict, timeout: int = 180) -> dict:
-    """POST to the Messages API with retries on 429/5xx/connection errors."""
-    data = json.dumps(body).encode("utf-8")
-    delay = 5.0
-    for attempt in range(6):
-        req = urllib.request.Request(API_URL, data=data, method="POST")
-        req.add_header("x-api-key", key)
-        req.add_header("anthropic-version", API_VERSION)
-        req.add_header("content-type", "application/json")
-        try:
-            with urllib.request.urlopen(req, timeout=timeout) as r:
-                return json.loads(r.read())
-        except urllib.error.HTTPError as e:
-            text = e.read().decode("utf-8", "replace")[:300]
-            if e.code in (408, 409, 429) or e.code >= 500:
-                retry_after = e.headers.get("retry-after")
-                wait = float(retry_after) if retry_after and retry_after.isdigit() else delay
-                print(f"    HTTP {e.code}, retry in {wait:.0f}s: {text}", file=sys.stderr)
-                time.sleep(wait)
-                delay = min(delay * 2, 120)
-                continue
-            raise RuntimeError(f"API {e.code}: {text}") from None
-        except (urllib.error.URLError, TimeoutError) as e:
-            print(f"    connection error, retry in {delay:.0f}s: {e}", file=sys.stderr)
-            time.sleep(delay)
-            delay = min(delay * 2, 120)
-    raise RuntimeError("API: gave up after retries")
-
-
-def ask_claude(key: str, query: str, model: str) -> dict:
-    """One question -> the full list of assistant content blocks + usage."""
-    tools = [{
-        "type": "web_search_20260209",
-        "name": "web_search",
-        "max_uses": MAX_USES,
-        "allowed_callers": ["direct"],  # flat response blocks, no dynamic filtering
-        "user_location": {"type": "approximate", "country": "US", "timezone": "America/Los_Angeles"},
-    }]
-    messages = [{"role": "user", "content": query}]
-    content: list = []
-    usage_tot: Counter = Counter()
-    stop = None
-    for _ in range(MAX_PAUSE_RESUMES + 1):
-        resp = _post(key, {
-            "model": model,
-            "max_tokens": MAX_TOKENS,
-            "system": SYSTEM_PROMPT,
-            "output_config": {"effort": "low"},
-            "tools": tools,
-            "messages": messages,
-        })
-        blocks = resp.get("content", [])
-        content.extend(blocks)
-        u = resp.get("usage", {}) or {}
-        usage_tot["input_tokens"] += u.get("input_tokens", 0)
-        usage_tot["output_tokens"] += u.get("output_tokens", 0)
-        usage_tot["web_search_requests"] += (u.get("server_tool_use") or {}).get("web_search_requests", 0)
-        stop = resp.get("stop_reason")
-        if stop != "pause_turn":
-            break
-        # Resume: send the paused assistant turn back unchanged.
-        messages = messages + [{"role": "assistant", "content": blocks}]
-    return {"content": content, "usage": dict(usage_tot), "stop_reason": stop, "model": resp.get("model", model)}
+def ask_openai(key: str, query: str, model: str) -> dict:
+    from openai_responses import request
+    return request(key, model, SYSTEM_PROMPT, query, MAX_TOKENS, search_limit=MAX_USES)
 
 
 def parse_answer(raw: dict) -> dict:
-    """Extract answer text, cited URLs, searched URLs and errors from the blocks."""
-    text_parts, cited, results, errors, queries = [], [], [], [], []
-
-    def walk(blocks):
-        for b in blocks:
-            t = b.get("type")
-            if t == "text":
-                text_parts.append(b.get("text", ""))
-                for c in b.get("citations") or []:
-                    if c.get("url"):
-                        cited.append({"url": c["url"], "title": c.get("title", ""), "cited_text": c.get("cited_text", "")})
-            elif t == "server_tool_use" and b.get("name") == "web_search":
-                queries.append((b.get("input") or {}).get("query", ""))
-            elif t == "web_search_tool_result":
-                c = b.get("content")
-                if isinstance(c, dict):          # error object, not a result list
-                    errors.append(c.get("error_code", "unknown"))
-                elif isinstance(c, list):
-                    for r in c:
-                        if r.get("type") == "web_search_result" and r.get("url"):
-                            results.append({"url": r["url"], "title": r.get("title", ""), "page_age": r.get("page_age")})
-            elif isinstance(b.get("content"), list):   # nested (code-execution) blocks
-                walk(b["content"])
-
-    walk(raw.get("content", []))
+    from openai_responses import text_of
+    answer = text_of(raw)
+    cited, results, queries = [], [], []
+    searches = 0
+    for item in raw["output"]:
+        if item["type"] == "web_search_call":
+            if item.get("status") != "completed":
+                raise RuntimeError("Web search failed")
+            searches += 1
+            action = item.get("action") or {}
+            queries.extend(action.get("queries") or ([action["query"]] if action.get("query") else []))
+            for source in action.get("sources", []):
+                if source.get("url"):
+                    results.append({"url": source["url"], "title": source.get("title", "")})
+        elif item["type"] == "message":
+            for part in item.get("content", []):
+                for ref in part.get("annotations", []):
+                    if ref.get("type") == "url_citation" and ref.get("url"):
+                        cited.append({"url": ref["url"], "title": ref.get("title", ""), "cited_text": ""})
+    if not searches or not cited:
+        raise RuntimeError("No successful search or cited URLs")
     seen, cited_unique = set(), []
     for c in cited:
         if c["url"] not in seen:
@@ -198,7 +123,7 @@ def parse_answer(raw: dict) -> dict:
     site_cited = [c["url"] for c in cited_unique if is_site(c["url"])]
     site_in_results = [r["url"] for r in results_unique if is_site(r["url"])]
     return {
-        "answer": re.sub(r"\s+", " ", "".join(text_parts)).strip()[:1200],
+        "answer": re.sub(r"\s+", " ", answer).strip()[:1200],
         "search_queries": queries,
         "cited": cited_unique,
         "cited_domains": sorted({domain(c["url"]) for c in cited_unique}),
@@ -207,13 +132,13 @@ def parse_answer(raw: dict) -> dict:
         "site_cited_urls": site_cited,
         "site_in_results": bool(site_in_results),
         "site_result_urls": site_in_results,
-        "errors": errors,
-        "stop_reason": raw.get("stop_reason"),
-        "usage": raw.get("usage", {}),
+        "errors": [],
+        "stop_reason": raw["status"],
+        "usage": {**(raw.get("usage") or {}), "web_search_requests": searches},
     }
 
 
-ENGINES = {"claude": ask_claude}
+ENGINES = {"openai": ask_openai}
 
 
 # ---------------------------------------------------------------- run + report
@@ -300,7 +225,7 @@ def write_history(s: dict) -> None:
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    ap.add_argument("--engine", choices=sorted(ENGINES), default="claude")
+    ap.add_argument("--engine", choices=sorted(ENGINES), default="openai")
     ap.add_argument("--model", default=DEFAULT_MODEL)
     ap.add_argument("--group", help="only this panel group")
     ap.add_argument("--limit", type=int, help="only the first N questions")
@@ -326,6 +251,7 @@ def main(argv=None) -> int:
         if path.exists() and not args.no_write:
             run = json.loads(path.read_text(encoding="utf-8"))
         done = {r["id"] for r in run["results"]}
+        failed = False
         ask = ENGINES[args.engine]
         for i, q in enumerate(panel, 1):
             if q["id"] in done:
@@ -333,10 +259,11 @@ def main(argv=None) -> int:
             print(f"[{i}/{len(panel)}] {q['id']}  {q['query']}")
             try:
                 raw = ask(key, q["query"], args.model)
+                parsed = parse_answer(raw)
             except RuntimeError as e:
+                failed = True
                 print(f"    FAILED: {e}", file=sys.stderr)
                 continue
-            parsed = parse_answer(raw)
             run["model"] = raw.get("model", args.model)
             run["results"].append({**q, **parsed})
             mark = "cited" if parsed["site_cited"] else ("in results" if parsed["site_in_results"] else "absent")
@@ -349,6 +276,8 @@ def main(argv=None) -> int:
         order = {q["id"]: i for i, q in enumerate(panel)}
         run["results"].sort(key=lambda r: order.get(r["id"], 10**6))
 
+        if failed:
+            return 1  # keep resumable results, never aggregate a failed panel
     s = summarize(run)
     print()
     print(f"{SITE_DOMAIN} cited in {s['site_cited']}/{s['questions']} ({s['site_cited_pct']}%); "
