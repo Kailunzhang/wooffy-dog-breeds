@@ -9,7 +9,7 @@ Usage:
 
 Env (same names as the other workflows): SHOPIFY_STORE, SHOPIFY_TOKEN,
 SHOPIFY_BLOG_ID, SHOPIFY_<HANDLE>_BLOG_ID (optional per blog),
-ANTHROPIC_API_KEY, FAL_KEY (optional), GMAIL_USER, GMAIL_APP_PASSWORD,
+OPENAI_API_KEY, FAL_KEY (optional), GMAIL_USER, GMAIL_APP_PASSWORD,
 ALERT_EMAIL_TO (optional). Reads .env in the repo root as a fallback.
 
 State: reddit-trends-state.json in the repo root (committed by the workflow).
@@ -158,14 +158,14 @@ def pick_topic(args, env, state, today):
     recent = sorted(set(recent_topics(state, today)) | set(live_recent))
     print(f"{len(live_recent)} recent live handles from Shopify, {len(recent)} recent topics total", flush=True)
     prompt = selector.build_selection_prompt(cands, sorted(known | set(live_recent)), recent)
-    data, _ = writer.generate_json(env["ANTHROPIC_API_KEY"], args.model, selector.SELECTION_SYSTEM,
+    data, _ = writer.generate_json(env["OPENAI_API_KEY"], args.model, selector.SELECTION_SYSTEM,
                                    prompt, max_tokens=2000, required=("proposals",))
     topic = selector.choose(selector.parse_selection(data), known | set(live_recent))
     return topic, cands, fetched.failed
 
 
 def write_article(args, env, topic, cands, *, draft: dict | None = None):
-    """Return (article dict, validation problems, review dict, Claude usage line for the email).
+    """Return (article dict, validation problems, review dict, OpenAI usage line for the email).
 
     With `draft` (a blocked article being resumed) the first-draft call is
     skipped and the existing article goes straight into the review loop.
@@ -174,8 +174,8 @@ def write_article(args, env, topic, cands, *, draft: dict | None = None):
     by_id = {p.id: p for p in cands}
     sources = [by_id[i].title for i in topic.source_ids if i in by_id] or [topic.title]
     related = writer.related_candidates(BREED_DATA, topic)
-    key, model = env["ANTHROPIC_API_KEY"], args.model
-    calls: list[tuple[str, writer.ClaudeReply]] = []
+    key, model = env["OPENAI_API_KEY"], args.model
+    calls: list[tuple[str, writer.ModelReply]] = []
 
     def ask(label: str, system: str, prompt: str, max_tokens: int = writer.MAX_OUTPUT_TOKENS,
             required: tuple[str, ...] = ()) -> dict:
@@ -307,8 +307,8 @@ def main(argv=None) -> int:
     report: list[str] = [f"Wooffy 每日热点文章 {today.isoformat()}"]
     status = "no-topic"
     try:
-        if not env.get("ANTHROPIC_API_KEY"):
-            raise RuntimeError("ANTHROPIC_API_KEY missing")
+        if not env.get("OPENAI_API_KEY"):
+            raise RuntimeError("OPENAI_API_KEY missing")
         draft = None
         if args.resume:
             topic, draft = load_draft(args.resume)
@@ -330,7 +330,7 @@ def main(argv=None) -> int:
 
         print(f"{'Re-reviewing draft' if draft else 'Writing article'} for {topic.slug}…", flush=True)
         article, problems, review, usage = write_article(args, env, topic, cands, draft=draft)
-        report.append("文章生成 Claude 用量: " + usage)
+        report.append("文章生成 OpenAI 用量: " + usage)
         blocked = review.get("verdict") == "block" or bool(problems)
         if review.get("issues"):
             report.append("审核意见: " + " | ".join(review["issues"]))

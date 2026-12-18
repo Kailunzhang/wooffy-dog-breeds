@@ -6,7 +6,7 @@ dogs", "is a great dane good with kids"). The guides hold the facts (stats,
 the good-fit / not-fit lists, the temperament, care and first-person
 sections) but never answer those questions in one place.
 
-This script asks Claude to write four short, direct answers per breed
+This script asks OpenAI to write four short, direct answers per breed
 using ONLY the page's own text, and stores them in
 sections.right_for_you.fit_answers = [{"q": ..., "a": ...}, ...].
 generate.py renders them at the top of the "Is a … right for you?"
@@ -19,15 +19,12 @@ Guardrails:
   - resumable: pages that already have fit_answers are skipped (--overwrite
     to redo); results are written per page as they come back
 
-Cost: ~3-4k input + ~300 output tokens per page on claude-opus-5-5,
-roughly $3-5 for all 172.
-
 Usage:
     python3 scripts/geo_fit_answers.py --dry-run            # show the panel of pages
     python3 scripts/geo_fit_answers.py --limit 3            # try three
     python3 scripts/geo_fit_answers.py                      # all remaining
     python3 scripts/geo_fit_answers.py --slug akita --overwrite
-Env: ANTHROPIC_API_KEY (or .env).
+Env: OPENAI_API_KEY (or .env).
 """
 from __future__ import annotations
 
@@ -43,8 +40,7 @@ import urllib.request
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 BD = os.path.join(ROOT, "breed-data")
-API_URL = "https://api.anthropic.com/v1/messages"
-DEFAULT_MODEL = "claude-opus-5-5"
+DEFAULT_MODEL = "gpt-4.1-mini"
 
 QUESTIONS = [
     ("first_time", "Is {a} {Breed} a good dog for first-time owners?"),
@@ -79,9 +75,9 @@ def load_env():
 
 
 def api_key():
-    key = os.environ.get("ANTHROPIC_API_KEY", "").strip() or load_env().get("ANTHROPIC_API_KEY", "")
+    key = os.environ.get("OPENAI_API_KEY", "").strip() or load_env().get("OPENAI_API_KEY", "")
     if not key:
-        sys.exit("ANTHROPIC_API_KEY not set (env or .env)")
+        sys.exit("OPENAI_API_KEY not set (env or .env)")
     return key
 
 
@@ -146,39 +142,9 @@ def build_prompt(data):
     )
 
 
-def call_claude(key, model, prompt):
-    body = json.dumps({
-        "model": model,
-        "max_tokens": 900,
-        "system": SYSTEM,
-        "output_config": {"effort": "low"},
-        "fallbacks": "default",
-        "messages": [{"role": "user", "content": prompt}],
-    }).encode("utf-8")
-    delay = 5.0
-    for attempt in range(5):
-        req = urllib.request.Request(API_URL, data=body, method="POST")
-        req.add_header("x-api-key", key)
-        req.add_header("anthropic-version", "2023-06-01")
-        req.add_header("anthropic-beta", "server-side-fallback-2026-07-01")
-        req.add_header("content-type", "application/json")
-        try:
-            with urllib.request.urlopen(req, timeout=180) as r:
-                resp = json.loads(r.read())
-            if resp.get("stop_reason") == "refusal":
-                raise RuntimeError("refusal")
-            return "".join(b.get("text", "") for b in resp.get("content", []) if b.get("type") == "text")
-        except urllib.error.HTTPError as e:
-            text = e.read().decode("utf-8", "replace")[:300]
-            if e.code in (408, 409, 429) or e.code >= 500:
-                print(f"    HTTP {e.code}, retry in {delay:.0f}s", file=sys.stderr)
-                time.sleep(delay); delay = min(delay * 2, 90)
-                continue
-            raise RuntimeError(f"API {e.code}: {text}") from None
-        except (urllib.error.URLError, TimeoutError) as e:
-            print(f"    connection error, retry in {delay:.0f}s: {e}", file=sys.stderr)
-            time.sleep(delay); delay = min(delay * 2, 90)
-    raise RuntimeError("API: gave up after retries")
+def call_model(key, model, prompt):
+    from openai_responses import request, text_of
+    return text_of(request(key, model, SYSTEM, prompt, 900))
 
 
 def parse_json(text):
@@ -249,7 +215,7 @@ def main(argv=None):
         name = data["meta"]["name"]
         print(f"[{i}/{len(todo)}] {slug}")
         try:
-            obj = parse_json(call_claude(key, args.model, build_prompt(data)))
+            obj = parse_json(call_model(key, args.model, build_prompt(data)))
         except (RuntimeError, ValueError) as e:
             print(f"    FAILED: {e}", file=sys.stderr); failed += 1
             continue

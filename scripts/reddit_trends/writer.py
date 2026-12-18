@@ -1,4 +1,4 @@
-"""Write the article with Claude and validate it against Wooffy house rules.
+"""Write the article with OpenAI and validate it against Wooffy house rules.
 
 The output JSON mirrors the hub-style guides already in breed-data
 (see scripts/generate_reddit_trend_batch_2.py): meta + images + three
@@ -16,10 +16,11 @@ from pathlib import Path
 
 import requests
 
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from selector import TopicProposal
 
-API_URL = "https://api.anthropic.com/v1/messages"
-DEFAULT_MODEL = "claude-sonnet-5-5"
+DEFAULT_MODEL = "gpt-4.1-mini"
 MAX_OUTPUT_TOKENS = 20000  # style-heavy HTML runs ~9k tokens per guide; 12k got cut off once
 MAX_JSON_RETRIES = 1
 CUT_OFF_NUDGE = ("\n\nYour previous reply was cut off before the JSON closed. Make it shorter "
@@ -141,32 +142,24 @@ Return this JSON object:
 
 
 @dataclass(frozen=True)
-class ClaudeReply:
-    """One Messages API reply: its text, why it stopped, and how long it was."""
+class ModelReply:
+    """One Responses API reply: its text, why it stopped, and how long it was."""
     text: str
     stop_reason: str
     output_tokens: int
 
 
-def call_claude(api_key: str, model: str, system: str, user: str,
-                max_tokens: int = MAX_OUTPUT_TOKENS) -> ClaudeReply:
-    resp = requests.post(
-        API_URL,
-        headers={"x-api-key": api_key, "anthropic-version": "2023-06-01",
-                 "content-type": "application/json"},
-        json={"model": model, "max_tokens": max_tokens, "system": system,
-              "messages": [{"role": "user", "content": user}]},
-        timeout=600,
-    )
-    if resp.status_code != 200:
-        raise RuntimeError(f"Claude API {resp.status_code}: {resp.text[:300]}")
-    body = resp.json()
-    text = "".join(b.get("text", "") for b in body.get("content", []) if b.get("type") == "text")
-    usage = body.get("usage") or {}
-    return ClaudeReply(text, str(body.get("stop_reason") or ""), int(usage.get("output_tokens") or 0))
+def call_model(api_key: str, model: str, system: str, user: str,
+                max_tokens: int = MAX_OUTPUT_TOKENS) -> ModelReply:
+    from openai_responses import request, text_of
+    body = request(api_key, model, system, user, max_tokens, timeout=600)
+    tokens = int((body.get("usage") or {}).get("output_tokens") or 0)
+    if (body.get("incomplete_details") or {}).get("reason") == "max_output_tokens":
+        return ModelReply("", "max_tokens", tokens)
+    return ModelReply(text_of(body), "end_turn", tokens)
 
 
-def _parse_reply(reply: ClaudeReply, required: tuple[str, ...]) -> tuple[dict | None, str]:
+def _parse_reply(reply: ModelReply, required: tuple[str, ...]) -> tuple[dict | None, str]:
     """Return (parsed object, "") or (None, why the reply cannot be used)."""
     tail = f"after {reply.output_tokens} tokens ({reply.stop_reason})"
     if reply.stop_reason == "max_tokens":
@@ -185,34 +178,34 @@ def _parse_reply(reply: ClaudeReply, required: tuple[str, ...]) -> tuple[dict | 
 
 def generate_json(api_key: str, model: str, system: str, user: str,
                   max_tokens: int = MAX_OUTPUT_TOKENS, required: tuple[str, ...] = (),
-                  retries: int = MAX_JSON_RETRIES) -> tuple[dict, list[ClaudeReply]]:
-    """Ask Claude for a JSON object and parse it, retrying when the reply is unusable.
+                  retries: int = MAX_JSON_RETRIES) -> tuple[dict, list[ModelReply]]:
+    """Ask OpenAI for a JSON object and parse it, retrying when the reply is unusable.
 
     Unusable: cut off at max_tokens, not valid JSON, not an object, missing a
     `required` key, or lost to a timeout / connection error. Returns the parsed
     object plus every reply made, so callers can report token usage.
     """
-    replies: list[ClaudeReply] = []
+    replies: list[ModelReply] = []
     problems: list[str] = []
     prompt = user
     for _ in range(max(retries, 0) + 1):
         try:
-            reply = call_claude(api_key, model, system, prompt, max_tokens=max_tokens)
+            reply = call_model(api_key, model, system, prompt, max_tokens=max_tokens)
         except (requests.Timeout, requests.ConnectionError) as exc:
-            problems.append(f"{type(exc).__name__} while calling Claude")
-            print(f"  Claude call failed: {problems[-1]}", flush=True)
+            problems.append(f"{type(exc).__name__} while calling OpenAI")
+            print(f"  OpenAI call failed: {problems[-1]}", flush=True)
             continue  # same prompt again
         replies.append(reply)
         data, problem = _parse_reply(reply, required)
         if data is not None:
             return data, replies
         problems.append(problem)
-        print(f"  Claude reply unusable: {problem}", flush=True)
+        print(f"  OpenAI reply unusable: {problem}", flush=True)
         prompt = user + (CUT_OFF_NUDGE if reply.stop_reason == "max_tokens" else BAD_JSON_NUDGE)
-    raise RuntimeError(f"Claude JSON unusable after {len(problems)} attempts: " + " | ".join(problems))
+    raise RuntimeError(f"OpenAI JSON unusable after {len(problems)} attempts: " + " | ".join(problems))
 
 
-def usage_line(calls: list[tuple[str, ClaudeReply]]) -> str:
+def usage_line(calls: list[tuple[str, ModelReply]]) -> str:
     """One email line such as '文章 9120 tok (end_turn) | 审核 180 tok (end_turn)'."""
     return " | ".join(f"{label} {r.output_tokens} tok ({r.stop_reason})" for label, r in calls)
 

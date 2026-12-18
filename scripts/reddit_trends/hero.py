@@ -32,16 +32,7 @@ class HeroResult:
 
 
 def load_fal_key() -> str:
-    """FAL_KEY env (GitHub Actions) or the local ~/.claude.json MCP config."""
-    key = os.environ.get("FAL_KEY", "").strip()
-    if key:
-        return key
-    cfg = Path.home() / ".claude.json"
-    try:
-        data = json.loads(cfg.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return ""
-    return (data.get("mcpServers", {}).get("fal-ai", {}).get("env", {}).get("FAL_KEY") or "").strip()
+    return os.environ.get("FAL_KEY", "").strip()
 
 
 def make_hero(slug: str, prompt: str, alt: str, *, store: str, token: str,
