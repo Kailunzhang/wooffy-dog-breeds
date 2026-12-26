@@ -1,14 +1,14 @@
 name: Wooffy Reddit Trend Article
 
 # Daily: read top posts of the dog subreddits (public Atom feeds, ~1 req/min,
-# so the fetch step takes ~7 min), let Claude pick ONE evergreen topic the
+# so the fetch step takes ~7 min), let OpenAI pick ONE evergreen topic the
 # site lacks, write it, hero via fal.ai, publish via scripts/generate.py,
 # email a summary. Design + kill switch: reddit-trend-daily.md
 # Runs 13:30 UTC (06:30 PT), before the 16:00 UTC breed publisher.
 #
 # Required secrets (all but FAL_KEY and the per-blog ids already exist):
 #   SHOPIFY_STORE, SHOPIFY_TOKEN, SHOPIFY_BLOG_ID, SHOPIFY_DOG_NUTRITION_BLOG_ID
-#   ANTHROPIC_API_KEY, GMAIL_USER, GMAIL_APP_PASSWORD, ALERT_EMAIL_TO
+#   OPENAI_API_KEY, GMAIL_USER, GMAIL_APP_PASSWORD, ALERT_EMAIL_TO
 # Optional: FAL_KEY (hero images; placeholder hero without it),
 #   SHOPIFY_LIFE_WITH_DOGS_BLOG_ID, SHOPIFY_DOG_HEALTH_BLOG_ID,
 #   SHOPIFY_DOG_TRAINING_BLOG_ID (articles fall back to dog-breeds without them)
@@ -58,18 +58,18 @@ jobs:
 
       - name: Create .env
         run: |
-          printf 'SHOPIFY_STORE=%s\nSHOPIFY_TOKEN=%s\nSHOPIFY_BLOG_ID=%s\nSHOPIFY_DOG_NUTRITION_BLOG_ID=%s\nSHOPIFY_LIFE_WITH_DOGS_BLOG_ID=%s\nSHOPIFY_DOG_HEALTH_BLOG_ID=%s\nSHOPIFY_DOG_TRAINING_BLOG_ID=%s\nANTHROPIC_API_KEY=%s\n' \
+          printf 'SHOPIFY_STORE=%s\nSHOPIFY_TOKEN=%s\nSHOPIFY_BLOG_ID=%s\nSHOPIFY_DOG_NUTRITION_BLOG_ID=%s\nSHOPIFY_LIFE_WITH_DOGS_BLOG_ID=%s\nSHOPIFY_DOG_HEALTH_BLOG_ID=%s\nSHOPIFY_DOG_TRAINING_BLOG_ID=%s\n' \
             "${{ secrets.SHOPIFY_STORE }}" \
             "${{ secrets.SHOPIFY_TOKEN }}" \
             "${{ secrets.SHOPIFY_BLOG_ID }}" \
             "${{ secrets.SHOPIFY_DOG_NUTRITION_BLOG_ID }}" \
             "${{ secrets.SHOPIFY_LIFE_WITH_DOGS_BLOG_ID }}" \
             "${{ secrets.SHOPIFY_DOG_HEALTH_BLOG_ID }}" \
-            "${{ secrets.SHOPIFY_DOG_TRAINING_BLOG_ID }}" \
-            "${{ secrets.ANTHROPIC_API_KEY }}" > .env
+            "${{ secrets.SHOPIFY_DOG_TRAINING_BLOG_ID }}" > .env
 
       - name: Run pipeline
         env:
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
           FAL_KEY: ${{ secrets.FAL_KEY }}
           GMAIL_USER: ${{ secrets.GMAIL_USER }}
           GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}

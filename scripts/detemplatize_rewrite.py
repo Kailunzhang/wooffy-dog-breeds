@@ -1,4 +1,4 @@
-"""De-templatize duplicated articles via Claude API rewriting.
+"""De-templatize duplicated articles via OpenAI API rewriting.
 
 Background (2026-07-05 full-corpus audit, numbers/breed-names normalized):
   - costs cluster: 164 articles, 56% avg boilerplate sentences,
@@ -22,10 +22,10 @@ Three modes:
 
   --rewrite [--limit N] [--model MODEL]
       For each target article: load its JSON + the sibling main-breed
-      JSON (breed facts), call Claude API to rewrite sections.*.html
+      JSON (breed facts), call OpenAI API to rewrite sections.*.html
       and faq with hard constraints, validate output, write back.
       Checkpoints to detemplatize-state.json after every article -
-      safe to kill and re-run. Requires ANTHROPIC_API_KEY in .env
+      safe to kill and re-run. Requires OPENAI_API_KEY in .env
       or environment.
 
   --verify
@@ -57,8 +57,7 @@ ENV_PATH = ROOT / ".env"
 TARGETS_PATH = ROOT / "detemplatize-targets.json"
 STATE_PATH = ROOT / "detemplatize-state.json"
 
-API_URL = "https://api.anthropic.com/v1/messages"
-DEFAULT_MODEL = "claude-sonnet-5"
+DEFAULT_MODEL = "gpt-4.1-mini"
 MAX_OUTPUT_TOKENS = 16000  # 2,000-4,000 words of inline-styled HTML JSON
 MIN_WORDS_AFTER = 1700     # validation floor (sections only, FAQ adds more)
 
@@ -335,28 +334,9 @@ def breed_facts_for(stem: str) -> dict:
     return facts
 
 
-def call_claude(api_key: str, model: str, system: str, user: str) -> str:
-    resp = requests.post(
-        API_URL,
-        headers={
-            "x-api-key": api_key,
-            "anthropic-version": "2023-06-01",
-            "content-type": "application/json",
-        },
-        json={
-            "model": model,
-            "max_tokens": MAX_OUTPUT_TOKENS,
-            "system": system,
-            "messages": [{"role": "user", "content": user}],
-        },
-        timeout=300,
-    )
-    if resp.status_code == 429:
-        raise RuntimeError("rate-limited")
-    if resp.status_code != 200:
-        raise RuntimeError(f"API {resp.status_code}: {resp.text[:300]}")
-    blocks = resp.json().get("content", [])
-    return "".join(b.get("text", "") for b in blocks if b.get("type") == "text")
+def call_model(api_key: str, model: str, system: str, user: str) -> str:
+    from openai_responses import request, text_of
+    return text_of(request(api_key, model, system, user, MAX_OUTPUT_TOKENS, timeout=600))
 
 
 def parse_rewrite(raw: str) -> dict:
@@ -410,14 +390,9 @@ def save_state(state: dict) -> None:
 
 def cmd_rewrite(limit: int, model: str) -> int:
     env = load_env()
-    api_key = env.get("ANTHROPIC_API_KEY")
+    api_key = env.get("OPENAI_API_KEY")
     if not api_key:
-        sys.exit(
-            "ANTHROPIC_API_KEY not found in .env or environment.\n"
-            "Add a line to .env:  ANTHROPIC_API_KEY=sk-ant-...\n"
-            "(You already have one in GitHub Secrets for seo-autofix; "
-            "or create a new key at console.anthropic.com)"
-        )
+        sys.exit("OPENAI_API_KEY not set")
     if not TARGETS_PATH.exists():
         sys.exit("Run --audit first to produce detemplatize-targets.json")
     tconf = json.loads(TARGETS_PATH.read_text(encoding="utf-8"))
@@ -450,7 +425,7 @@ def cmd_rewrite(limit: int, model: str) -> int:
             rewritten = None
             for attempt in (1, 2, 3):
                 try:
-                    raw = call_claude(api_key, model, REWRITE_SYSTEM, user)
+                    raw = call_model(api_key, model, REWRITE_SYSTEM, user)
                     rewritten = parse_rewrite(raw)
                     err = validate_rewrite(work, rewritten)
                     if err is None:

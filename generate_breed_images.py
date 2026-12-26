@@ -1,6 +1,6 @@
 """Generate 4 HD sample images for a breed via fal.ai Nano Banana Pro.
 
-Sample run: Golden Retriever. Reads FAL_KEY from ~/.claude.json.
+Sample run: Golden Retriever. Reads FAL_KEY from the environment.
 Outputs to sample-images/<slug>/ as 01-adult.png, 02-grooming.png, 03-lifestyle.png, 04-puppy.png.
 """
 
@@ -17,11 +17,10 @@ QUEUE_BASE = f"https://queue.fal.run/{APP_ID}"
 
 
 def load_fal_key() -> str:
-    cfg = Path.home() / ".claude.json"
-    data = json.loads(cfg.read_text(encoding="utf-8"))
-    key = data.get("mcpServers", {}).get("fal-ai", {}).get("env", {}).get("FAL_KEY")
+    import os
+    key = os.environ.get("FAL_KEY", "").strip()
     if not key:
-        sys.exit("FAL_KEY not found in ~/.claude.json mcpServers.fal-ai.env")
+        sys.exit("FAL_KEY not set")
     return key
 
 

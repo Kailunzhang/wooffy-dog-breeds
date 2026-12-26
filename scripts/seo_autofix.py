@@ -2,7 +2,7 @@
 
 Pulls GSC CTR opportunities (via seo_report), filters scraper-noise
 queries, keeps only pages whose source lives in this repo
-(breed-data/<slug>.json under /blogs/dog-breeds/), asks Claude to
+(breed-data/<slug>.json under /blogs/dog-breeds/), asks OpenAI to
 rewrite BOTH the SERP title (meta.name) and meta description to lift
 CTR for the page's best query, writes a surgical two-field edit per
 file (skipping any page where a token isn't uniquely placed), and
@@ -13,7 +13,7 @@ Never auto-merges. Caps fixes/run. Skips pages fixed within the
 cooldown. State in seo_autofix_state.json.
 
 Env: GA4_OAUTH_* + GSC_SITE_URL (GSC, via seo_report),
-     ANTHROPIC_API_KEY (+ optional ANTHROPIC_MODEL),
+     OPENAI_API_KEY (+ optional OPENAI_MODEL),
      GITHUB_TOKEN + GITHUB_REPOSITORY (provided by Actions).
 Set SEO_AUTOFIX_DRY=1 to select + print without git/PR.
 """
@@ -38,7 +38,7 @@ MIN_IMPR = 80              # 28-day impressions to qualify
 MAX_POS = 20.0             # a better snippet can still help on page 2
 CTR_RATIO = 0.6            # ctr below 60% of positional norm = opportunity
 COOLDOWN_DAYS = 21
-ANTHROPIC_MODEL = os.environ.get("ANTHROPIC_MODEL", "claude-haiku-4-5")
+OPENAI_MODEL = os.environ.get("OPENAI_MODEL", "gpt-4.1-mini")
 TITLE_MIN, TITLE_MAX = 30, 75   # lenient; Google shows ~55-60 chars
 META_MIN, META_MAX = 120, 170   # 120 mobile-safe, 158 desktop, buffer ok
 
@@ -181,10 +181,10 @@ def _title_safe(new_title, old_title):
 
 
 def _rewrite(excerpt, old_title, old_desc, query):
-    """Ask Claude for a (title, meta_description) pair targeting the
+    """Ask OpenAI for a (title, meta_description) pair targeting the
     query. Returns the pair, or None on any failure / out-of-spec output.
     """
-    key = os.environ.get("ANTHROPIC_API_KEY", "").strip()
+    key = os.environ.get("OPENAI_API_KEY", "").strip()
     if not key:
         return None
     prompt = (
@@ -209,18 +209,9 @@ def _rewrite(excerpt, old_title, old_desc, query):
         'Output ONLY a single-line JSON object, no commentary:\n'
         '{"title": "...", "meta_description": "..."}'
     )
-    body = json.dumps({
-        "model": ANTHROPIC_MODEL, "max_tokens": 512,
-        "messages": [{"role": "user", "content": prompt}],
-    }).encode()
-    req = urllib.request.Request("https://api.anthropic.com/v1/messages",
-                                 body, method="POST")
-    req.add_header("x-api-key", key)
-    req.add_header("anthropic-version", "2023-06-01")
-    req.add_header("content-type", "application/json")
-    resp = json.loads(urllib.request.urlopen(req, timeout=60).read())
-    text = "".join(b.get("text", "") for b in resp.get("content", [])).strip()
-    # Strip ```json ... ``` fences if Claude wrapped its output.
+    from openai_responses import request, text_of
+    text = text_of(request(key, OPENAI_MODEL, "", prompt, 512, timeout=60)).strip()
+    # Strip ```json ... ``` fences if OpenAI wrapped its output.
     if text.startswith("```"):
         text = re.sub(r"^```[A-Za-z]*\s*", "", text)
         text = re.sub(r"\s*```$", "", text).strip()
