@@ -3,7 +3,7 @@
 Why API extraction instead of regex: the 2026-07 de-templatization
 rewrote each article with free structure - probe showed three surviving
 formats (clean <li> lists, <table> layouts, prose-embedded ranges) and
-regex coverage would be full of holes. Claude API extraction gives 100%
+regex coverage would be full of holes. OpenAI API extraction gives 100%
 coverage with normalized fields at ~$0.01-0.02/page (~$2-4 total).
 
 The dataset feeds:
@@ -19,7 +19,7 @@ Modes:
   --emit                  write final costs-dataset.json (+ compact
                           calculator-data.json for the web page)
 
-Requires ANTHROPIC_API_KEY in .env (already present).
+Requires OPENAI_API_KEY in .env (already present).
 """
 from __future__ import annotations
 
@@ -36,7 +36,7 @@ sys.path.insert(0, str(ROOT / "scripts"))
 
 from detemplatize_rewrite import (  # noqa: E402
     TAG,
-    call_claude,
+    call_model,
     load_env,
     parse_rewrite,
 )
@@ -47,7 +47,7 @@ DATASET_PATH = ROOT / "costs-dataset.json"
 CALC_DATA_PATH = ROOT / "calculator-data.json"
 OVERRIDES_PATH = ROOT / "calculator-overrides.json"  # reviewed corrections, applied at --emit
 
-MODEL = "claude-haiku-4-5-20251001"  # extraction is mechanical; haiku is plenty
+MODEL = "gpt-4.1-mini"  # extraction is mechanical; haiku is plenty
 
 EXTRACT_SYSTEM = """You extract structured cost data from a dog-breed first-year-cost article. Output ONLY valid JSON (no fences) with this exact shape - every money field is [low, high] integers in USD:
 
@@ -130,9 +130,9 @@ def adult_weight(breed_slug: str) -> str:
 
 def cmd_extract(limit: int) -> int:
     env = load_env()
-    api_key = env.get("ANTHROPIC_API_KEY")
+    api_key = env.get("OPENAI_API_KEY")
     if not api_key:
-        sys.exit("ANTHROPIC_API_KEY missing from .env")
+        sys.exit("OPENAI_API_KEY missing from .env")
     state = load_state()
     paths = [p for p in costs_paths()
              if state.get(breed_slug_of(p), {}).get("status") != "done"]
@@ -156,7 +156,7 @@ def cmd_extract(limit: int) -> int:
                 + (f" (adult weight: {w})" if w else "")
                 + f"\n\nARTICLE TEXT:\n{text[:9000]}"
             )
-            raw = call_claude(api_key, MODEL, EXTRACT_SYSTEM, user)
+            raw = call_model(api_key, MODEL, EXTRACT_SYSTEM, user)
             data = parse_rewrite(raw)
             for req in ("puppy", "total_year1", "citable_stat"):
                 if req not in data:

@@ -3,7 +3,7 @@ name: Wooffy SEO Autofix
 # Weekly: propose meta-description rewrites for high-impression /
 # low-CTR repo pages as ONE pull request. Merging the PR = approval.
 # Runs Mondays 09:00 PDT (16:00 UTC).
-# Needs repo secret ANTHROPIC_API_KEY (Claude writes the copy);
+# Needs repo secret OPENAI_API_KEY (OpenAI writes the copy);
 # reuses GA4 OAuth + GSC secrets. PR creation uses the built-in token.
 
 on:
@@ -32,7 +32,9 @@ jobs:
           GA4_OAUTH_CLIENT_SECRET: ${{ secrets.GA4_OAUTH_CLIENT_SECRET }}
           GA4_OAUTH_REFRESH_TOKEN: ${{ secrets.GA4_OAUTH_REFRESH_TOKEN }}
           GSC_SITE_URL: ${{ secrets.GSC_SITE_URL }}
-          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITHUB_REPOSITORY: ${{ github.repository }}
-        run: python3 scripts/seo_autofix.py
+        run: |
+          test -n "$OPENAI_API_KEY" || { echo "Missing OPENAI_API_KEY"; exit 1; }
+          python3 scripts/seo_autofix.py

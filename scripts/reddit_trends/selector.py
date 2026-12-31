@@ -3,7 +3,7 @@
 Two stages:
 1. ``prefilter`` — pure Python. Drops photo posts, megathreads, grief,
    lost/found, rehoming, fundraising and anything already seen.
-2. ``build_selection_prompt`` / ``parse_selection`` — Claude ranks the
+2. ``build_selection_prompt`` / ``parse_selection`` — OpenAI ranks the
    survivors against the list of existing article slugs and proposes up
    to three evergreen guide topics. ``choose`` takes the first proposal
    whose slug is new.

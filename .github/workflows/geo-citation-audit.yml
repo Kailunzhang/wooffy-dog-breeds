@@ -32,13 +32,12 @@ jobs:
 
       - name: Run citation audit
         env:
-          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          GROUP: ${{ github.event.inputs.group }}
         run: |
-          if [ -n "${{ github.event.inputs.group }}" ]; then
-            python3 scripts/geo_citation_audit.py --group "${{ github.event.inputs.group }}"
-          else
-            python3 scripts/geo_citation_audit.py
-          fi
+          args=()
+          if [[ -n "$GROUP" ]]; then args+=(--group "$GROUP"); fi
+          python3 scripts/geo_citation_audit.py "${args[@]}"
 
       - name: Commit results
         if: always()
